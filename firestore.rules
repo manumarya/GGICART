@@ -1,0 +1,562 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Security Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email' in request.auth.token &&
+          request.auth.token.email == 'mmaharaj746@gmail.com' &&
+          request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isApprovedDriver() {
+      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid));
+      return isSignedIn() && profile != null &&
+        profile.data.driverApproved == true &&
+        profile.data.active == true &&
+        (!('driverActive' in profile.data) || profile.data.driverActive == true) &&
+        (!('driverHeld' in profile.data) || profile.data.driverHeld == false);
+    }
+
+    function isApprovedPicker() {
+      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid));
+      return isSignedIn() && profile != null &&
+        profile.data.pickerApproved == true &&
+        profile.data.active == true &&
+        (!('pickerActive' in profile.data) || profile.data.pickerActive == true);
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUser(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+        data.role in ['CUSTOMER', 'PICKER', 'PARTNER', 'DELIVERY', 'ADMIN'] &&
+        data.active is bool &&
+        (!('emailVerified' in data) || data.emailVerified is bool) &&
+        (!('phoneSaved' in data) || data.phoneSaved is bool) &&
+        (!('addressLabel' in data) || (data.addressLabel is string && data.addressLabel.size() <= 40)) &&
+        (!('addressLine' in data) || (data.addressLine is string && data.addressLine.size() <= 200)) &&
+        (!('areaName' in data) || (data.areaName is string && data.areaName.size() <= 80)) &&
+        (!('landmark' in data) || (data.landmark is string && data.landmark.size() <= 100)) &&
+        (!('pinX' in data) || (data.pinX is number && data.pinX >= 0 && data.pinX <= 1)) &&
+        (!('pinY' in data) || (data.pinY is number && data.pinY >= 0 && data.pinY <= 1)) &&
+        (!('deliveryOnline' in data) || data.deliveryOnline is bool) &&
+        (!('pickerOnline' in data) || data.pickerOnline is bool) &&
+        (!('driverApproved' in data) || data.driverApproved is bool) &&
+        (!('driverActive' in data) || data.driverActive is bool) &&
+        (!('driverStatus' in data) || data.driverStatus in ['NONE', 'PENDING', 'APPROVED', 'REJECTED']) &&
+        (!('vehicleNumber' in data) || (data.vehicleNumber is string && data.vehicleNumber.size() <= 30)) &&
+        (!('driverMistakesToday' in data) || (data.driverMistakesToday is int && data.driverMistakesToday >= 0 && data.driverMistakesToday <= 100)) &&
+        (!('driverMistakeDate' in data) || (data.driverMistakeDate is string && data.driverMistakeDate.size() <= 16)) &&
+        (!('driverHeld' in data) || data.driverHeld is bool) &&
+        (!('driverHoldReason' in data) || (data.driverHoldReason is string && data.driverHoldReason.size() <= 200)) &&
+        (!('driverPendingChargeRs' in data) || (data.driverPendingChargeRs is number && data.driverPendingChargeRs >= 0 && data.driverPendingChargeRs <= 500000)) &&
+        (!('pickerApproved' in data) || data.pickerApproved is bool) &&
+        (!('pickerActive' in data) || data.pickerActive is bool) &&
+        (!('pickerStatus' in data) || data.pickerStatus in ['NONE', 'PENDING', 'APPROVED', 'REJECTED']) &&
+        (!('pickerShift' in data) || (data.pickerShift is string && data.pickerShift.size() <= 40)) &&
+        (!('pickerZone' in data) || (data.pickerZone is string && data.pickerZone.size() <= 60)) &&
+        (!('sellerActive' in data) || data.sellerActive is bool) &&
+        (!('customerBlocked' in data) || data.customerBlocked is bool) &&
+        (!('walletRefundBalance' in data) || (data.walletRefundBalance is number && data.walletRefundBalance >= 0 && data.walletRefundBalance <= 500000)) &&
+        (!('emergencyContactName' in data) || (data.emergencyContactName is string && data.emergencyContactName.size() <= 80)) &&
+        (!('emergencyContactPhone' in data) || (data.emergencyContactPhone is string && data.emergencyContactPhone.size() <= 20)) &&
+        (!('driverLat' in data) || (data.driverLat is number && data.driverLat >= -90 && data.driverLat <= 90)) &&
+        (!('driverLng' in data) || (data.driverLng is number && data.driverLng >= -180 && data.driverLng <= 180)) &&
+        (!('driverLocUpdatedAt' in data) || data.driverLocUpdatedAt is timestamp) &&
+        (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 80)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAddress(data) {
+      return data.label is string && data.label.size() >= 1 && data.label.size() <= 30 &&
+        data.addressLine is string && data.addressLine.size() >= 1 && data.addressLine.size() <= 200 &&
+        data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 80 &&
+        (!('landmark' in data) || (data.landmark is string && data.landmark.size() <= 100)) &&
+        data.pinX is number && data.pinX >= 0 && data.pinX <= 1 &&
+        data.pinY is number && data.pinY >= 0 && data.pinY <= 1 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProduct(data) {
+      return data.vendorId is string && data.vendorId.size() >= 1 && data.vendorId.size() <= 128 &&
+        data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 80 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('sku' in data) || (data.sku is string && data.sku.size() <= 40)) &&
+        (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 150000)) &&
+        data.category in ['VEGETABLES', 'FRUITS', 'DAIRY', 'GROCERY', 'SNACKS', 'BEVERAGES'] &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+        data.price is number && data.price >= 0 && data.price <= 50000 &&
+        data.mrp is number && data.mrp >= 0 && data.mrp <= 50000 &&
+        data.stock is int && data.stock >= 0 && data.stock <= 100000 &&
+        data.imageKey is string && data.imageKey.size() >= 1 && data.imageKey.size() <= 40 &&
+        data.active is bool &&
+        data.featured is bool &&
+        data.deliveryMinutes is int && data.deliveryMinutes >= 1 && data.deliveryMinutes <= 120 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOrder(data) {
+      return data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 30 &&
+        data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 20)) &&
+        data.addressSummary is string && data.addressSummary.size() >= 1 && data.addressSummary.size() <= 250 &&
+        data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 80 &&
+        data.pinX is number && data.pinX >= 0 && data.pinX <= 1 &&
+        data.pinY is number && data.pinY >= 0 && data.pinY <= 1 &&
+        (!('destLat' in data) || (data.destLat is number && data.destLat >= -90 && data.destLat <= 90)) &&
+        (!('destLng' in data) || (data.destLng is number && data.destLng >= -180 && data.destLng <= 180)) &&
+        (!('driverLat' in data) || (data.driverLat is number && data.driverLat >= -90 && data.driverLat <= 90)) &&
+        (!('driverLng' in data) || (data.driverLng is number && data.driverLng >= -180 && data.driverLng <= 180)) &&
+        (!('driverDistanceMeters' in data) || (data.driverDistanceMeters is int && data.driverDistanceMeters >= -1 && data.driverDistanceMeters <= 500000)) &&
+        (!('driverLocUpdatedAt' in data) || data.driverLocUpdatedAt is timestamp) &&
+        data.vendorIds is list && data.vendorIds.size() >= 1 && data.vendorIds.size() <= 20 && data.vendorIds[0] is string &&
+        data.itemSummaries is list && data.itemSummaries.size() >= 1 && data.itemSummaries.size() <= 30 && data.itemSummaries[0] is string &&
+        (!('pickedItems' in data) || (data.pickedItems is list && data.pickedItems.size() <= 30 && (data.pickedItems.size() == 0 || data.pickedItems[0] is string))) &&
+        (!('pickerId' in data) || (data.pickerId is string && data.pickerId.size() <= 128)) &&
+        (!('pickerName' in data) || (data.pickerName is string && data.pickerName.size() <= 80)) &&
+        data.totalItems is int && data.totalItems >= 1 && data.totalItems <= 200 &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 500000 &&
+        data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 5000 &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 505000 &&
+        data.paymentMethod in ['COD', 'UPI_PAY_ON_DELIVERY'] &&
+        (!('collectedMethod' in data) || data.collectedMethod in ['', 'CASH', 'ONLINE']) &&
+        (!('paymentCollected' in data) || data.paymentCollected is bool) &&
+        (!('otpVerified' in data) || data.otpVerified is bool) &&
+        (!('arrivedAtDoor' in data) || data.arrivedAtDoor is bool) &&
+        (!('driverMessage' in data) || (data.driverMessage is string && data.driverMessage.size() <= 200)) &&
+        (!('deliveryProofPhotoBase64' in data) || (data.deliveryProofPhotoBase64 is string && data.deliveryProofPhotoBase64.size() <= 150000)) &&
+        (!('issueType' in data) || data.issueType in ['', 'DAMAGED', 'MISSING']) &&
+        (!('issueItemName' in data) || (data.issueItemName is string && data.issueItemName.size() <= 120)) &&
+        (!('issueNotes' in data) || (data.issueNotes is string && data.issueNotes.size() <= 500)) &&
+        (!('issueStatus' in data) || data.issueStatus in ['', 'OPEN', 'REFUNDED', 'COUPON_ISSUED', 'DISMISSED']) &&
+        (!('issueDriverFault' in data) || data.issueDriverFault is bool) &&
+        (!('refundAmount' in data) || (data.refundAmount is number && data.refundAmount >= 0 && data.refundAmount <= 500000)) &&
+        (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 40)) &&
+        (!('couponAmount' in data) || (data.couponAmount is number && data.couponAmount >= 0 && data.couponAmount <= 500000)) &&
+        (!('adminResolutionNote' in data) || (data.adminResolutionNote is string && data.adminResolutionNote.size() <= 300)) &&
+        data.status in ['PLACED', 'PICKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'ARRIVED', 'DELIVERED', 'CANCELLED'] &&
+        data.deliveryPartnerId is string && data.deliveryPartnerId.size() <= 128 &&
+        data.deliveryPartnerName is string && data.deliveryPartnerName.size() <= 80 &&
+        data.deliveryCode is string && data.deliveryCode.size() >= 4 && data.deliveryCode.size() <= 6 &&
+        data.etaMinutes is int && data.etaMinutes >= 0 && data.etaMinutes <= 180 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOptionalUrl(data, field) {
+      return !(field in data) || (data[field] is string && data[field].size() <= 300);
+    }
+
+    function isValidStoreConfig(data) {
+      return data.promoTitle is string && data.promoTitle.size() >= 1 && data.promoTitle.size() <= 80 &&
+        (!('promoSubtitle' in data) || (data.promoSubtitle is string && data.promoSubtitle.size() <= 120)) &&
+        data.deliveryMinutes is int && data.deliveryMinutes >= 1 && data.deliveryMinutes <= 60 &&
+        data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 500 &&
+        data.freeDeliveryAbove is number && data.freeDeliveryAbove >= 0 && data.freeDeliveryAbove <= 5000 &&
+        data.storeOpen is bool &&
+        isValidOptionalUrl(data, 'customerAppUrl') &&
+        isValidOptionalUrl(data, 'pickerAppUrl') &&
+        isValidOptionalUrl(data, 'driverAppUrl') &&
+        isValidOptionalUrl(data, 'partnerAppUrl') &&
+        isValidOptionalUrl(data, 'supportAppUrl') &&
+        isValidOptionalUrl(data, 'adminAppUrl') &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 4. Admin Allowlist
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // 5. Users Collection (PII Isolation + Admin Activate/Deactivate, Block & Driver/Picker/Seller Controls)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().keys().hasAll(['userId', 'name', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'name', 'email', 'phone', 'role', 'active', 'emailVerified', 'phoneSaved',
+          'addressLabel', 'addressLine', 'areaName', 'landmark', 'pinX', 'pinY',
+          'deliveryOnline', 'pickerOnline',
+          'driverApproved', 'driverActive', 'driverStatus', 'vehicleNumber',
+          'driverMistakesToday', 'driverMistakeDate', 'driverHeld', 'driverHoldReason', 'driverPendingChargeRs',
+          'pickerApproved', 'pickerActive', 'pickerStatus', 'pickerShift', 'pickerZone',
+          'sellerActive', 'customerBlocked', 'walletRefundBalance',
+          'emergencyContactName', 'emergencyContactPhone',
+          'driverLat', 'driverLng', 'driverLocUpdatedAt',
+          'storeName', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().userId == request.auth.uid &&
+        (incoming().role == 'CUSTOMER' || isAdmin()) &&
+        incoming().active == true &&
+        (!('customerBlocked' in incoming()) || incoming().customerBlocked == false || isAdmin()) &&
+        (!('driverApproved' in incoming()) || incoming().driverApproved == false || isAdmin()) &&
+        (!('driverHeld' in incoming()) || incoming().driverHeld == false || isAdmin()) &&
+        (!('driverMistakesToday' in incoming()) || incoming().driverMistakesToday == 0 || isAdmin()) &&
+        (!('driverPendingChargeRs' in incoming()) || incoming().driverPendingChargeRs == 0 || isAdmin()) &&
+        (!('walletRefundBalance' in incoming()) || incoming().walletRefundBalance == 0 || isAdmin()) &&
+        (!('driverStatus' in incoming()) || incoming().driverStatus in ['NONE', 'PENDING'] || isAdmin()) &&
+        (!('pickerApproved' in incoming()) || incoming().pickerApproved == false || isAdmin()) &&
+        (!('pickerStatus' in incoming()) || incoming().pickerStatus in ['NONE', 'PENDING'] || isAdmin()) &&
+        isValidUser(incoming());
+
+      allow update: if isSignedIn() && isValidId(userId) && canUpdateUser(userId);
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /addresses/{addressId} {
+        allow get: if isValidId(userId) && isValidId(addressId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(addressId) &&
+          isOwner(userId) &&
+          incoming().keys().hasAll(['label', 'addressLine', 'areaName', 'pinX', 'pinY', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['label', 'addressLine', 'areaName', 'landmark', 'pinX', 'pinY', 'createdAt', 'updatedAt']) &&
+          isValidAddress(incoming());
+
+        allow update: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(addressId) &&
+          isOwner(userId) &&
+          isValidAddress(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'addressLine', 'areaName', 'landmark', 'pinX', 'pinY', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(addressId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // 6. Global Grocery Catalog (with SKU & compressed product photo)
+    match /products/{productId} {
+      allow get: if isSignedIn() && isValidId(productId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+        isValidId(productId) &&
+        incoming().keys().hasAll([
+          'vendorId', 'vendorName', 'name', 'category', 'unit', 'price', 'mrp',
+          'stock', 'imageKey', 'active', 'featured', 'deliveryMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'vendorId', 'vendorName', 'name', 'sku', 'photoBase64', 'category', 'description', 'unit', 'price', 'mrp',
+          'stock', 'imageKey', 'active', 'featured', 'deliveryMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().vendorId == request.auth.uid &&
+        (isAdmin() || incoming().featured == false) &&
+        isValidProduct(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().vendorId == existing().vendorId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'vendorName', 'name', 'sku', 'photoBase64', 'category', 'description', 'unit', 'price', 'mrp',
+            'stock', 'imageKey', 'active', 'featured', 'deliveryMinutes', 'updatedAt'
+          ])) ||
+          (existing().vendorId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'vendorName', 'name', 'sku', 'photoBase64', 'category', 'description', 'unit', 'price', 'mrp',
+              'stock', 'imageKey', 'active', 'deliveryMinutes', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isSignedIn() && isValidId(productId) && (isAdmin() || existing().vendorId == request.auth.uid);
+    }
+
+    function canUpdateUser(userId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let changed = data.diff(prev).affectedKeys();
+      return data.userId == prev.userId &&
+        data.createdAt == prev.createdAt &&
+        data.role in ['CUSTOMER', 'PICKER', 'PARTNER', 'DELIVERY', 'ADMIN'] &&
+        data.active is bool &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time &&
+        (!('driverLat' in data) || (data.driverLat is number && data.driverLat >= -90 && data.driverLat <= 90)) &&
+        (!('driverLng' in data) || (data.driverLng is number && data.driverLng >= -180 && data.driverLng <= 180)) &&
+        (
+          (isAdmin() && changed.hasOnly([
+            'name', 'phone', 'role', 'active', 'phoneSaved', 'addressLabel', 'addressLine',
+            'areaName', 'landmark', 'pinX', 'pinY', 'deliveryOnline', 'pickerOnline',
+            'driverApproved', 'driverActive', 'driverStatus', 'vehicleNumber',
+            'driverMistakesToday', 'driverMistakeDate', 'driverHeld', 'driverHoldReason', 'driverPendingChargeRs',
+            'pickerApproved', 'pickerActive', 'pickerStatus', 'pickerShift', 'pickerZone',
+            'sellerActive', 'customerBlocked', 'walletRefundBalance',
+            'emergencyContactName', 'emergencyContactPhone',
+            'driverLat', 'driverLng', 'driverLocUpdatedAt',
+            'storeName', 'updatedAt'
+          ])) ||
+          (isOwner(userId) &&
+            changed.hasOnly([
+              'name', 'phone', 'phoneSaved', 'addressLabel', 'addressLine', 'areaName',
+              'landmark', 'pinX', 'pinY', 'deliveryOnline', 'pickerOnline',
+              'driverStatus', 'vehicleNumber',
+              'pickerStatus', 'pickerShift', 'pickerZone',
+              'emergencyContactName', 'emergencyContactPhone',
+              'driverLat', 'driverLng', 'driverLocUpdatedAt',
+              'storeName', 'updatedAt'
+            ]) &&
+            (!('driverStatus' in changed) || data.driverStatus in ['NONE', 'PENDING']) &&
+            (!('pickerStatus' in changed) || data.pickerStatus in ['NONE', 'PENDING']))
+        );
+    }
+
+    function isValidOrderMutable(data) {
+      return data.status in ['PLACED', 'PICKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'ARRIVED', 'DELIVERED', 'CANCELLED'] &&
+        data.etaMinutes is int && data.etaMinutes >= 0 && data.etaMinutes <= 180 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time &&
+        (!('collectedMethod' in data) || data.collectedMethod in ['', 'CASH', 'ONLINE']) &&
+        (!('driverMessage' in data) || (data.driverMessage is string && data.driverMessage.size() <= 200)) &&
+        (!('pickerName' in data) || (data.pickerName is string && data.pickerName.size() <= 80)) &&
+        (!('pickedItems' in data) || (data.pickedItems is list && data.pickedItems.size() <= 30)) &&
+        (!('driverLat' in data) || (data.driverLat is number && data.driverLat >= -90 && data.driverLat <= 90)) &&
+        (!('driverLng' in data) || (data.driverLng is number && data.driverLng >= -180 && data.driverLng <= 180)) &&
+        (!('driverDistanceMeters' in data) || (data.driverDistanceMeters is int && data.driverDistanceMeters >= -1 && data.driverDistanceMeters <= 500000)) &&
+        (!('issueType' in data) || data.issueType in ['', 'DAMAGED', 'MISSING']) &&
+        (!('issueStatus' in data) || data.issueStatus in ['', 'OPEN', 'REFUNDED', 'COUPON_ISSUED', 'DISMISSED']) &&
+        (!('refundAmount' in data) || (data.refundAmount is number && data.refundAmount >= 0 && data.refundAmount <= 500000)) &&
+        (!('couponAmount' in data) || (data.couponAmount is number && data.couponAmount >= 0 && data.couponAmount <= 500000)) &&
+        data.deliveryPartnerName is string && data.deliveryPartnerName.size() <= 80;
+    }
+
+    // 7. Connected Fulfillment Orders
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        isAdmin() ||
+        existing().customerId == request.auth.uid ||
+        request.auth.uid in existing().vendorIds ||
+        existing().deliveryPartnerId == request.auth.uid ||
+        existing().pickerId == request.auth.uid ||
+        existing().status in ['PLACED', 'PICKING', 'READY_FOR_PICKUP']
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().customerId == request.auth.uid ||
+        request.auth.uid in existing().vendorIds ||
+        existing().deliveryPartnerId == request.auth.uid ||
+        existing().pickerId == request.auth.uid ||
+        existing().status in ['PLACED', 'PICKING', 'READY_FOR_PICKUP']
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(orderId) &&
+        incoming().keys().hasAll([
+          'orderNumber', 'customerId', 'customerName', 'addressSummary', 'areaName',
+          'pinX', 'pinY', 'vendorIds', 'itemSummaries', 'totalItems', 'subtotal',
+          'deliveryFee', 'totalAmount', 'paymentMethod', 'status', 'deliveryPartnerId',
+          'deliveryPartnerName', 'deliveryCode', 'etaMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'orderNumber', 'customerId', 'customerName', 'customerPhone', 'addressSummary', 'areaName',
+          'pinX', 'pinY', 'destLat', 'destLng', 'driverLat', 'driverLng', 'driverDistanceMeters', 'driverLocUpdatedAt',
+          'vendorIds', 'itemSummaries', 'pickedItems',
+          'pickerId', 'pickerName', 'totalItems', 'subtotal', 'deliveryFee', 'totalAmount',
+          'paymentMethod', 'collectedMethod', 'paymentCollected', 'otpVerified', 'arrivedAtDoor',
+          'deliveryProofPhotoBase64', 'issueType', 'issueItemName', 'issueNotes', 'issueStatus',
+          'issueDriverFault', 'refundAmount', 'couponCode', 'couponAmount', 'adminResolutionNote',
+          'driverMessage', 'status', 'deliveryPartnerId', 'deliveryPartnerName', 'deliveryCode',
+          'etaMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().customerId == request.auth.uid &&
+        incoming().status == 'PLACED' &&
+        incoming().deliveryPartnerId == '' &&
+        (!('paymentCollected' in incoming()) || incoming().paymentCollected == false) &&
+        (!('otpVerified' in incoming()) || incoming().otpVerified == false) &&
+        (!('refundAmount' in incoming()) || incoming().refundAmount == 0) &&
+        (!('couponAmount' in incoming()) || incoming().couponAmount == 0) &&
+        isValidOrder(incoming());
+
+      allow update: if isSignedIn() && isValidId(orderId) && canUpdateOrder();
+
+      allow delete: if isSignedIn() && isValidId(orderId) && isAdmin();
+    }
+
+    function canUpdateOrder() {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let changed = data.diff(prev).affectedKeys();
+      return isValidOrderMutable(data) && (
+        (isAdmin() && changed.hasOnly([
+          'status', 'deliveryPartnerId', 'deliveryPartnerName', 'etaMinutes',
+          'pickerId', 'pickerName', 'pickedItems', 'arrivedAtDoor', 'driverMessage',
+          'driverLat', 'driverLng', 'driverDistanceMeters', 'driverLocUpdatedAt',
+          'issueStatus', 'issueDriverFault', 'refundAmount', 'couponCode', 'couponAmount', 'adminResolutionNote',
+          'otpVerified', 'paymentCollected', 'collectedMethod', 'updatedAt'
+        ])) ||
+        (prev.customerId == request.auth.uid &&
+          prev.status in ['PLACED', 'PICKING'] &&
+          data.status == 'CANCELLED' &&
+          changed.hasOnly(['status', 'updatedAt'])) ||
+        (prev.customerId == request.auth.uid &&
+          prev.status == 'DELIVERED' &&
+          changed.hasOnly(['deliveryProofPhotoBase64', 'issueType', 'issueItemName', 'issueNotes', 'issueStatus', 'updatedAt']) &&
+          (!('issueStatus' in changed) || data.issueStatus == 'OPEN') &&
+          (!('deliveryProofPhotoBase64' in data) || (data.deliveryProofPhotoBase64 is string && data.deliveryProofPhotoBase64.size() <= 150000))) ||
+        (prev.status in ['PLACED', 'PICKING'] &&
+          data.status in ['PICKING', 'READY_FOR_PICKUP'] &&
+          data.pickerId == request.auth.uid &&
+          changed.hasOnly(['status', 'pickerId', 'pickerName', 'pickedItems', 'etaMinutes', 'updatedAt']) &&
+          isApprovedPicker()) ||
+        (prev.status == 'READY_FOR_PICKUP' &&
+          prev.deliveryPartnerId == '' &&
+          data.deliveryPartnerId == request.auth.uid &&
+          data.status == 'OUT_FOR_DELIVERY' &&
+          changed.hasOnly(['deliveryPartnerId', 'deliveryPartnerName', 'status', 'etaMinutes', 'driverMessage', 'updatedAt']) &&
+          isApprovedDriver()) ||
+        (prev.deliveryPartnerId == request.auth.uid &&
+          prev.status in ['OUT_FOR_DELIVERY', 'ARRIVED'] &&
+          data.status in ['OUT_FOR_DELIVERY', 'ARRIVED', 'DELIVERED'] &&
+          changed.hasOnly([
+            'status', 'arrivedAtDoor', 'driverMessage', 'otpVerified', 'paymentCollected',
+            'collectedMethod', 'etaMinutes', 'driverLat', 'driverLng', 'driverDistanceMeters',
+            'driverLocUpdatedAt', 'updatedAt'
+          ]) &&
+          (data.status != 'DELIVERED' ||
+            (data.otpVerified == true && data.paymentCollected == true && data.collectedMethod in ['CASH', 'ONLINE'])))
+      );
+    }
+
+    // 8. Customer Support Tickets (User raises -> Admin replies & resolves in real time)
+    match /supportTickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(ticketId) &&
+        incoming().keys().hasAll(['ticketNumber', 'userId', 'userName', 'category', 'subject', 'message', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'ticketNumber', 'userId', 'userName', 'userEmail', 'userPhone',
+          'category', 'orderNumber', 'subject', 'message', 'status', 'adminReply',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        (!('adminReply' in incoming()) || incoming().adminReply == '') &&
+        incoming().category in ['ORDER_ISSUE', 'DELIVERY', 'PAYMENT_OTP', 'DRIVER_PICKER_APP', 'OTHER'] &&
+        incoming().subject is string && incoming().subject.size() >= 1 && incoming().subject.size() <= 100 &&
+        incoming().message is string && incoming().message.size() >= 1 && incoming().message.size() <= 600 &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() && isValidId(ticketId) && isAdmin() &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+        (!('adminReply' in incoming()) || (incoming().adminReply is string && incoming().adminReply.size() <= 600)) &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(ticketId) && isAdmin();
+    }
+
+    // 9. Driver Accident SOS Alerts (visible to Admin & approved riders for emergency help)
+    match /sosAlerts/{alertId} {
+      allow get: if isSignedIn() && isValidId(alertId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+        isValidId(alertId) &&
+        incoming().keys().hasAll(['alertNumber', 'driverId', 'driverName', 'message', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'alertNumber', 'driverId', 'driverName', 'driverPhone', 'vehicleNumber',
+          'message', 'lat', 'lng', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().driverId == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        incoming().message is string && incoming().message.size() >= 1 && incoming().message.size() <= 400 &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() && isValidId(alertId) && isAdmin() &&
+        incoming().driverId == existing().driverId &&
+        incoming().status in ['OPEN', 'ASSISTED', 'RESOLVED'] &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(alertId) && isAdmin();
+    }
+
+    // 10. Non-PII Driver Presence for Nearby Rider SOS Assistance
+    match /riderPresence/{driverId} {
+      allow get: if isSignedIn() && isValidId(driverId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isSignedIn() &&
+        isValidId(driverId) &&
+        isOwner(driverId) &&
+        incoming().keys().hasAll(['driverId', 'driverName', 'online', 'updatedAt']) &&
+        incoming().keys().hasOnly(['driverId', 'driverName', 'phone', 'vehicleNumber', 'online', 'lat', 'lng', 'updatedAt']) &&
+        incoming().driverId == request.auth.uid &&
+        incoming().online is bool &&
+        (!('lat' in incoming()) || (incoming().lat is number && incoming().lat >= -90 && incoming().lat <= 90)) &&
+        (!('lng' in incoming()) || (incoming().lng is number && incoming().lng >= -180 && incoming().lng <= 180)) &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow delete: if isSignedIn() && isValidId(driverId) && (isOwner(driverId) || isAdmin());
+    }
+
+    // 11. Global Store Configuration
+    match /config/{configId} {
+      allow get: if isSignedIn() && configId == 'store';
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        configId == 'store' &&
+        incoming().keys().hasAll(['promoTitle', 'deliveryMinutes', 'deliveryFee', 'freeDeliveryAbove', 'storeOpen', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'promoTitle', 'promoSubtitle', 'deliveryMinutes', 'deliveryFee', 'freeDeliveryAbove', 'storeOpen',
+          'customerAppUrl', 'pickerAppUrl', 'driverAppUrl', 'partnerAppUrl', 'supportAppUrl', 'adminAppUrl',
+          'updatedAt'
+        ]) &&
+        isValidStoreConfig(incoming());
+      allow delete: if false;
+    }
+  }
+}

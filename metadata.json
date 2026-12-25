@@ -1,0 +1,6 @@
+{
+  "name": "GGI CART",
+  "description": "Fast grocery, vegetables, milk, and fruit delivery platform connecting Customer, Partner Listing, Delivery Partner, and Admin panels in real time.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
